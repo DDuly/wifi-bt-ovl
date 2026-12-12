@@ -1,0 +1,6 @@
+build/
+*.elf
+*.nro
+*.ovl
+*.map
+libs/libtesla/

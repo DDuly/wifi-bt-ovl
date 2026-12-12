@@ -1,0 +1,26 @@
+name: build-ovl
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 获取 libtesla
+        run: |
+          git clone --depth 1 https://github.com/WerWolv/libtesla libs/libtesla
+          cd libs/libtesla && make -j2 || true
+
+      - name: 编译
+        run: make -j2
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: wifi-bt-ovl
+          path: wifi-bt-ovl.ovl
