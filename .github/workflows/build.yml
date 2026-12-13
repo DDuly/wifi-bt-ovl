@@ -30,7 +30,9 @@ jobs:
           test -f $DEVKITPRO/libnx/switch_rules && echo "switch_rules OK"
 
       - name: 编译
-        run: make -j2 V=1
+        run: |
+          set -o pipefail
+          make -j2 V=1 2>&1 | tee build.log
 
       - name: 检查产物
         if: always()
@@ -38,8 +40,29 @@ jobs:
           ls -l *.ovl *.elf *.nacp 2>/dev/null || echo "没有 .ovl 产出"
           if [ -f wifi-bt-ovl.ovl ]; then
             du -h wifi-bt-ovl.ovl
-            python3 scripts/check_ovl.py wifi-bt-ovl.ovl
+            python3 scripts/check_ovl.py wifi-bt-ovl.ovl 2>&1 | tee -a build.log
           fi
+
+      # 失败时把编译日志提交回仓库：容器日志在网页上才看得到，
+      # 本机打不开 github.com 时，这是唯一能把报错带出来的通道。
+      - name: 失败时回传日志
+        if: failure()
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          mkdir -p dist
+          {
+            echo "=== 环境 ==="
+            echo "DEVKITPRO=$DEVKITPRO"
+            aarch64-none-elf-g++ --version 2>&1 | head -1
+            echo "=== make 日志 ==="
+            cat build.log 2>/dev/null || echo "(无 build.log)"
+          } > dist/build.log
+          git add -f dist/build.log
+          git commit -m "ci(log): 构建失败日志 [skip ci]" || exit 0
+          URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git push "$URL" HEAD:refs/heads/main || true
 
       - name: 上传产物（Actions Artifacts）
         if: success()
