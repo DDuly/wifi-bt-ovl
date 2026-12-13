@@ -1,0 +1,5 @@
+=== 环境 ===
+DEVKITPRO=/opt/devkitpro
+/__w/_temp/833f9a41-e5fc-4831-a4d3-4cab00976baf.sh: 8: aarch64-none-elf-g++: not found
+=== make 日志 ===
+(无 build.log)
