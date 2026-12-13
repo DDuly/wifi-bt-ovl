@@ -13,6 +13,9 @@ jobs:
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ github.token }}
 
       - name: 获取 libtesla（header-only，不需要编译）
         run: |
@@ -59,7 +62,8 @@ jobs:
           git add -f dist/wifi-bt-ovl.ovl
           if git diff --cached --quiet; then
             echo "成品无变化，跳过提交"
-          else
-            git commit -m "chore(build): 更新 dist/wifi-bt-ovl.ovl [skip ci]"
-            git push
+            exit 0
           fi
+          git commit -m "chore(build): 更新 dist/wifi-bt-ovl.ovl [skip ci]"
+          # checkout 取出的是游离 HEAD，必须显式指定目标引用
+          git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/${GITHUB_REF_NAME}
