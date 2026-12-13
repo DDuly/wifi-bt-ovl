@@ -24,20 +24,25 @@ jobs:
           echo "tesla.hpp 就位"
 
       - name: 打印环境
+        shell: bash
         run: |
+          echo "PATH=$PATH"
           echo "DEVKITPRO=$DEVKITPRO"
           aarch64-none-elf-g++ --version | head -1
           test -f $DEVKITPRO/libnx/switch_rules && echo "switch_rules OK"
 
       - name: 编译
+        shell: bash
         run: |
-          set -o pipefail
-          make -j2 V=1 2>&1 | tee build.log
+          set +e
+          make -j2 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
 
       - name: 检查产物
         if: always()
+        shell: bash
         run: |
-          ls -l *.ovl *.elf *.nacp 2>/dev/null || echo "没有 .ovl 产出"
+          ls -l *.ovl *.elf *.nacp 2>/dev/null || echo "没有产物文件"
           if [ -f wifi-bt-ovl.ovl ]; then
             du -h wifi-bt-ovl.ovl
             python3 scripts/check_ovl.py wifi-bt-ovl.ovl 2>&1 | tee -a build.log
@@ -47,6 +52,7 @@ jobs:
       # 本机打不开 github.com 时，这是唯一能把报错带出来的通道。
       - name: 失败时回传日志
         if: failure()
+        shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
           git config user.name  "github-actions[bot]"
@@ -54,8 +60,10 @@ jobs:
           mkdir -p dist
           {
             echo "=== 环境 ==="
+            echo "PATH=$PATH"
             echo "DEVKITPRO=$DEVKITPRO"
             aarch64-none-elf-g++ --version 2>&1 | head -1
+            ls -l $DEVKITPRO/tools/bin 2>/dev/null | head -5
             echo "=== make 日志 ==="
             cat build.log 2>/dev/null || echo "(无 build.log)"
           } > dist/build.log
