@@ -17,12 +17,14 @@ SOURCES     :=  source
 DATA        :=  data
 INCLUDES    :=  libs/libtesla/include
 
-APP_TITLE   :=  Wireless Toggle
+APP_TITLE   :=  无线开关
 APP_AUTHOR  :=  DDuly
 APP_VERSION :=  1.0.0
 
+# 注意：NO_NACP 绝对不能设。
+# Ultrahand 靠读 .ovl 内嵌的 NACP 拿名称/版本，读不到会直接跳过，
+# 表现为“文件在 .overlays 里但菜单里什么都没有”。
 NO_ICON     :=  1
-NO_NACP     :=  1
 
 ARCH    :=  -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
@@ -72,6 +74,14 @@ export INCLUDE  :=  $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 
 export LIBPATHS :=  $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
+# NACP 必须嵌进 NRO：Ultrahand / Tesla 菜单靠它读显示名与版本
+ifeq ($(strip $(NO_NACP)),)
+	export NROFLAGS += --nacp=$(CURDIR)/$(TARGET).nacp
+endif
+ifeq ($(strip $(NO_ICON)),)
+	export NROFLAGS += --icon=$(CURDIR)/$(TARGET).jpg
+endif
+
 .PHONY: $(BUILD) clean all
 
 all: $(BUILD)
@@ -81,7 +91,7 @@ $(BUILD):
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 clean:
-	@rm -fr $(BUILD) $(TARGET).ovl $(TARGET).nro $(TARGET).elf
+	@rm -fr $(BUILD) $(TARGET).ovl $(TARGET).nro $(TARGET).nacp $(TARGET).elf
 
 else
 
@@ -91,8 +101,8 @@ DEPENDS := $(OFILES:.o=.d)
 
 all : $(OUTPUT).ovl
 
-$(OUTPUT).ovl : $(OUTPUT).elf
-	@elf2nro $< $@
+$(OUTPUT).ovl : $(OUTPUT).elf $(OUTPUT).nacp
+	@elf2nro $< $@ $(NROFLAGS)
 	@echo "built ... $(notdir $(OUTPUT).ovl)"
 
 $(OUTPUT).elf : $(OFILES)
