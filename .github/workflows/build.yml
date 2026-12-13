@@ -52,23 +52,33 @@ jobs:
 
       # GitHub 的 Artifact 下载需要登录，本机若打不开网页就拿不到。
       # 这里把成品回提交到 dist/，任何能 git clone/pull 的人都能直接取二进制。
-      - name: 回提交成品到 dist/
+      - name: D1 准备 dist 目录
         if: success()
         run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
           mkdir -p dist
           cp wifi-bt-ovl.ovl dist/wifi-bt-ovl.ovl
+          ls -l dist/
+
+      - name: D2 提交
+        if: success()
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -f dist/wifi-bt-ovl.ovl
           if git diff --cached --quiet; then
+            echo "NO_CHANGE=1" >> $GITHUB_ENV
             echo "成品无变化，跳过提交"
-            exit 0
+          else
+            git commit -m "chore(build): 更新 dist/wifi-bt-ovl.ovl [skip ci]"
+            echo "COMMITTED=1" >> $GITHUB_ENV
           fi
-          git commit -m "chore(build): 更新 dist/wifi-bt-ovl.ovl [skip ci]"
-          # checkout 取出的是游离 HEAD，必须显式指定目标引用
+
+      - name: D3 推送
+        if: success() && env.COMMITTED == '1'
+        run: |
           URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           if ! OUT=$(git push "$URL" HEAD:refs/heads/main 2>&1); then
-            # 日志在容器里看不到，用 annotation 把原因暴露到 check-runs API
             echo "::error title=PUSH_FAILED::$(echo "$OUT" | tr '\n' '|' | cut -c1-800)"
             exit 1
           fi
