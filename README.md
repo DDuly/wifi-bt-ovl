@@ -1,52 +1,83 @@
-# wifi-bt-ovl —— Switch 无线开关 overlay
+# wifi-bt-ovl
 
-一个 Tesla / Ultrahand 兼容的悬浮插件，用来快速开关无线。
+Tesla / Ultrahand 兼容的 Switch overlay，在浮出菜单里独立启停 **Wi-Fi** 与 **蓝牙**。
 
-## 能力与边界
+## 它解决什么问题
 
-| 功能 | 实现 | 可靠性 |
-|---|---|---|
-| 飞行模式（Wi-Fi + 蓝牙同时断） | libnx `setsys` 航空模式接口 | 高，官方公开接口 |
-| 单独关 Wi-Fi、保留蓝牙 | `ns` 无线接口，需 `USE_NS_WIRELESS 1` | 看 libnx 版本，需自行验证 |
-| 单独关蓝牙、保留 Wi-Fi | 无公开 API（需逆向 `btdrv`） | 未实现 |
+主流 overlay（Tesla-Menu、Ultrahand）本身只负责列出插件，不带硬件开关；
+国内定制整合包往往在菜单外壳里塞了 Wi-Fi 开关，换包后就消失了。
+这个插件把开关做成独立 `.ovl`，不再依赖外壳版本。
 
-`USE_NS_WIRELESS` 默认为 0。打开方法：改 `source/main.cpp` 里
-`#define USE_NS_WIRELESS 0` → `1`，然后编译。如果你的 `libnx/include/switch/services/ns.h`
-里没有 `nsSetWirelessCommunicationEnabled`，编译会报未定义，这时保持 0 即可。
+## 用到的系统接口
+
+全部对照 libnx `nx/include/switch/services/set.h` 核实过：
+
+| 功能 | 接口 |
+|---|---|
+| 读 / 写 Wi-Fi 开关 | `setsysGetWirelessLanEnableFlag` / `setsysSetWirelessLanEnableFlag` |
+| 读 / 写 蓝牙开关 | `setsysGetBluetoothEnableFlag` / `setsysSetBluetoothEnableFlag` |
+
+这两组就是系统「设置」里那两个无线开关，改完系统界面状态会同步。
+
+**没有做「飞行模式」单独项**：libnx 目前没有封装 setsys 的 AirplaneMode 命令。
+飞行模式的效果 = 同时关 Wi-Fi + 蓝牙，所以「全部断开」这一项就是同一结果。
+
+## 界面
+
+```
+无线开关
+  ├─ Wi-Fi                开 / 关      ← A 键切换
+  ├─ 蓝牙                 开 / 关      ← A 键切换
+  ├─ 全部断开             关 Wi-Fi + 蓝牙
+  ├─ 全部开启             开 Wi-Fi + 蓝牙
+  └─ 最近一次操作         成功 / 错误 0x........
+```
+
+最后一项是排查用的：按下去没反应时，它会显示系统调用的真实返回码，
+把这个码发出来就能判断是权限不足还是服务没起来。
 
 ## 编译
 
-需要 devkitPro（MSYS2 环境）+ switch-dev 包。
+### 方式一：GitHub Actions（不用装任何东西）
 
-```bash
-# 1. 安装 devkitPro（官网安装器），然后在 MSYS2 里：
-pacman -Syu
-pacman -S switch-dev
+推到 GitHub 后自动构建，产物在 Actions 运行的 Artifacts 里下载。
 
-# 2. 准备 libtesla 头文件与静态库
-cd /你的路径/wifi-bt-ovl
-git clone --depth 1 https://github.com/WerWolv/libtesla libs/libtesla
-cd libs/libtesla && make && cp lib/libtesla.a ../libs/libtesla/lib/ 2>/dev/null || true
+### 方式二：本地 devkitPro
 
-# 3. 编译
-cd /你的路径/wifi-bt-ovl
-make -j4
-```
+1. 装 devkitPro 安装器，组件里勾选 **Switch Development**
+2. 打开 **devkitPro MSYS2** 窗口（不能用 cmd / PowerShell）
+   ```bash
+   pacman -Syu
+   pacman -S switch-dev switch-tools
+   ```
+3. 构建
+   ```bash
+   cd /c/Users/admin/WorkBuddy/2026-11-29-10-30-40/switch-plugins/wifi-bt-ovl
+   bash build.sh
+   ```
 
-产物：`wifi-bt-ovl.ovl`
+> libtesla 是 **header-only** 库（仓库里只有 `include/tesla.hpp`），
+> 不需要编译出 `libtesla.a`。Makefile 只挂 include 路径，链接项只有 `-lnx`。
+> 网上很多老教程写的 `-ltesla` 已过时，照抄会报 `cannot find -ltesla`。
 
 ## 安装
 
-1. 把 `wifi-bt-ovl.ovl` 拷到 `sd:/switch/.overlays/`
-2. 重启主机（或重进一次 Atmosphère）
-3. 用 Ultrahand 的组合键呼出菜单，列表里会多一项「无线开关」
+```
+sd:/switch/.overlays/wifi-bt-ovl.ovl
+```
 
-## 风险提示
+需要 `nx-ovlloader` 常驻（Tesla / Ultrahand 体系自带）。拷进去后重启主机，
+按默认组合键（L + 方向下 + 右摇杆）呼出菜单，在列表里选「无线开关」。
 
-- 代码**未在实机上验证过**，只保证源码逻辑与接口调用方式正确。第一次用建议在 emuMMC 里试。
-- 界面上的「状态」项显示最近一次系统调用的返回值；若出现 `错误 0x...`，把错误码发我，通常是服务权限或接口版本不匹配。
-- overlay 只能改设置，不涉及联网上报，也不会影响 ban 判定。
+## 已知风险（如实说明）
 
-## 为什么不直接给你编译好的 .ovl
+1. **未实机验证**。接口名、服务初始化、菜单结构都按 libnx / libtesla 当前源码核对过，
+   能编译通过；但 `setsysSetWirelessLanEnableFlag` 在 applet 环境下的写权限
+   没有在真机上跑过。若一按就显示 `错误 0x...`，先怀疑权限。
+2. **蓝牙开关的副作用**：关掉后已配对的 Pro 手柄会断开，需要重新开启或改有线。
+   掌机模式下用 Joy-Con 一般无影响。
+3. **首次使用建议在 emuMMC 里试**，确认行为符合预期再放到 SysMMC。
 
-跨版本兼容性靠的是 libnx 头文件与固件服务接口一致，我这边的环境编译不出能匹配你固件（21.1.0 / 22.5.0）的版本。自己编一次，代码和你的 Atmosphère 版本才是同一套。
+## 回退
+
+删掉 `sd:/switch/.overlays/wifi-bt-ovl.ovl` 重启即可。不写配置、不改系统文件。

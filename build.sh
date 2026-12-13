@@ -6,32 +6,26 @@ cd "$(dirname "$0")"
 
 if [ -z "$DEVKITPRO" ]; then
     echo "[错误] 未检测到 DEVKITPRO 环境变量。"
-    echo "       请从开始菜单打开 'devkitPro MSYS2' 或 'MSYS2 MSYS'，不要用 cmd/PowerShell。"
+    echo "       请从开始菜单打开 'devkitPro MSYS2'，不要用 cmd/PowerShell。"
     exit 1
 fi
 
-if ! command -v aarch64-none-elf-gcc >/dev/null 2>&1; then
-    echo "[错误] 找不到 aarch64-none-elf-gcc，说明 switch-dev 没装。"
+if ! command -v aarch64-none-elf-g++ >/dev/null 2>&1; then
+    echo "[错误] 找不到 aarch64-none-elf-g++，说明 switch-dev 没装。"
     echo "       执行: pacman -S switch-dev switch-tools"
     exit 1
 fi
 
-if [ ! -d libs/libtesla/include ]; then
-    echo "[1/3] 拉取 libtesla ..."
+# libtesla 是 header-only：只需要 include 目录，不需要编译出 .a
+if [ ! -f libs/libtesla/include/tesla.hpp ]; then
+    echo "[1/2] 拉取 libtesla ..."
     mkdir -p libs
     git clone --depth 1 https://github.com/WerWolv/libtesla libs/libtesla
 else
-    echo "[1/3] libtesla 已存在，跳过拉取"
+    echo "[1/2] libtesla 已存在，跳过"
 fi
 
-if [ ! -f libs/libtesla/lib/libtesla.a ]; then
-    echo "[2/3] 编译 libtesla ..."
-    make -C libs/libtesla -j4
-else
-    echo "[2/3] libtesla.a 已存在，跳过编译"
-fi
-
-echo "[3/3] 编译 overlay ..."
+echo "[2/2] 编译 overlay ..."
 make -j4
 
 if [ -f wifi-bt-ovl.ovl ]; then

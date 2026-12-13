@@ -11,16 +11,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 获取 libtesla
+      - name: 获取 libtesla（header-only，不需要编译）
         run: |
           git clone --depth 1 https://github.com/WerWolv/libtesla libs/libtesla
-          cd libs/libtesla && make -j2 || true
+          test -f libs/libtesla/include/tesla.hpp
+          echo "tesla.hpp 就位"
+
+      - name: 打印环境
+        run: |
+          echo "DEVKITPRO=$DEVKITPRO"
+          aarch64-none-elf-g++ --version | head -1
+          test -f $DEVKITPRO/libnx/switch_rules && echo "switch_rules OK"
 
       - name: 编译
-        run: make -j2
+        run: make -j2 V=1
+
+      - name: 检查产物
+        if: always()
+        run: |
+          ls -l *.ovl *.elf 2>/dev/null || echo "没有 .ovl 产出"
+          if [ -f wifi-bt-ovl.ovl ]; then
+            file wifi-bt-ovl.ovl | head -2
+            du -h wifi-bt-ovl.ovl
+          fi
 
       - name: 上传产物
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: wifi-bt-ovl
           path: wifi-bt-ovl.ovl
+          if-no-files-found: error
