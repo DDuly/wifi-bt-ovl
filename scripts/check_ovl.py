@@ -18,8 +18,8 @@ def main(path: str) -> int:
         print(f"[失败] 文件太小: {len(d)} 字节")
         return 1
 
-    # NroStart(4) 之后是 NroHeader，其第一个字段 size 位于 0x04
-    nro_size = struct.unpack("<I", d[4:8])[0]
+    # NroHeader 从 0x10 开始：magic@0x10 version@0x14 size@0x18
+    nro_size = struct.unpack("<I", d[0x18:0x1C])[0]
     magic = d[0x10:0x14]
     print(f"文件大小   : {len(d)} 字节 ({len(d)/1024:.1f} KB)")
     print(f"NRO 头长度 : {nro_size}")

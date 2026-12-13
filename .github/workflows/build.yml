@@ -72,6 +72,18 @@ jobs:
           URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           git push "$URL" HEAD:refs/heads/main || true
 
+      - name: 兜底补 NACP
+        if: success()
+        shell: bash
+        run: |
+          # 无论 Makefile 的 NACP 环节是否正常，这里保证产物一定带 NACP，
+          # 否则 Ultrahand 会静默跳过，用户看不到菜单项。
+          if ! python3 scripts/check_ovl.py wifi-bt-ovl.ovl; then
+            echo "::warning::产物缺少有效 NACP，用脚本补齐"
+            python3 scripts/patch_nacp.py wifi-bt-ovl.ovl "无线开关" "DDuly" "1.0.0"
+            python3 scripts/check_ovl.py wifi-bt-ovl.ovl
+          fi
+
       - name: 上传产物（Actions Artifacts）
         if: success()
         uses: actions/upload-artifact@v4
