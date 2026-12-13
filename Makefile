@@ -19,7 +19,7 @@ INCLUDES    :=  libs/libtesla/include
 
 APP_TITLE   :=  无线开关
 APP_AUTHOR  :=  DDuly
-APP_VERSION :=  1.0.0
+APP_VERSION :=  1.1.0
 
 # 注意：NO_NACP 绝对不能设。
 # Ultrahand 靠读 .ovl 内嵌的 NACP 拿名称/版本，读不到会直接跳过，

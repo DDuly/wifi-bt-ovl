@@ -16,13 +16,16 @@ if ! command -v aarch64-none-elf-g++ >/dev/null 2>&1; then
     exit 1
 fi
 
-# libtesla 是 header-only：只需要 include 目录，不需要编译出 .a
+# libtesla 是 header-only，且已内置在 libs/libtesla（页脚改成了「返回 / 确定」）。
+# 只有该目录缺失时才回退到 clone 上游，注意那样页脚会变回英文。
 if [ ! -f libs/libtesla/include/tesla.hpp ]; then
-    echo "[1/2] 拉取 libtesla ..."
+    echo "[1/2] 内置 libtesla 缺失，回退拉取上游（页脚会是英文）..."
     mkdir -p libs
     git clone --depth 1 https://github.com/WerWolv/libtesla libs/libtesla
+elif grep -q '返回' libs/libtesla/include/tesla.hpp; then
+    echo "[1/2] libtesla 就位（页脚已中文化）"
 else
-    echo "[1/2] libtesla 已存在，跳过"
+    echo "[1/2] libtesla 就位，但页脚是英文（本地改动被覆盖过？）"
 fi
 
 echo "[2/2] 编译 overlay ..."

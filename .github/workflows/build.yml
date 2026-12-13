@@ -17,11 +17,13 @@ jobs:
           fetch-depth: 0
           token: ${{ github.token }}
 
-      - name: 获取 libtesla（header-only，不需要编译）
+      # libtesla 已内置在 libs/libtesla（含页脚中文化），不再 clone 上游：
+      # clone 会覆盖本地改动，页脚会退回英文 Back / OK。
+      - name: 校验内置 libtesla
         run: |
-          git clone --depth 1 https://github.com/WerWolv/libtesla libs/libtesla
           test -f libs/libtesla/include/tesla.hpp
-          echo "tesla.hpp 就位"
+          grep -q '返回' libs/libtesla/include/tesla.hpp || { echo "::error::页脚未中文化"; exit 1; }
+          echo "tesla.hpp 就位（页脚已中文化）"
 
       - name: 打印环境
         shell: bash

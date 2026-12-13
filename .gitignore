@@ -3,7 +3,9 @@ build/
 *.nro
 *.ovl
 *.map
-libs/libtesla/
+
+# libs/libtesla 已内置（含页脚中文化改动），必须纳入版本管理：
+# CI 不再 clone 上游，否则本地改动会被覆盖。
 
 # 由 CI 回提交的成品，需要纳入版本管理
 !dist/

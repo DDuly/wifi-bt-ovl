@@ -10,31 +10,46 @@ Tesla / Ultrahand 兼容的 Switch overlay，在浮出菜单里独立启停 **Wi
 
 ## 用到的系统接口
 
-全部对照 libnx `nx/include/switch/services/set.h` 核实过：
+Wi-Fi 有两层，必须分开看（这也是「蓝牙能关、Wi-Fi 关不掉」的原因）：
 
-| 功能 | 接口 |
-|---|---|
-| 读 / 写 Wi-Fi 开关 | `setsysGetWirelessLanEnableFlag` / `setsysSetWirelessLanEnableFlag` |
-| 读 / 写 蓝牙开关 | `setsysGetBluetoothEnableFlag` / `setsysSetBluetoothEnableFlag` |
+| 层 | 接口 | 作用 | 权限 |
+|---|---|---|---|
+| 设置项 | `setsysSetWirelessLanEnableFlag`（set:sys cmd 74） | 只写持久化设置，系统不立刻动射频 | applet 可写 |
+| 射频 | `nifmSetWirelessCommunicationEnabled`（nifm cmd 16） | 真正即时开/关 Wi-Fi 模块 | **仅 nifm:a / nifm:s** |
+| 实测 | `nifmIsWirelessCommunicationEnabled`（nifm cmd 17） | 读射频真实状态 | nifm:u 可用 |
 
-这两组就是系统「设置」里那两个无线开关，改完系统界面状态会同步。
+overlay 跑在游戏进程里，只有 `nifm:u`，所以「写射频」通常会被拒；
+但「读射频」可用，因此面板按这个顺序工作：
 
-**没有做「飞行模式」单独项**：libnx 目前没有封装 setsys 的 AirplaneMode 命令。
-飞行模式的效果 = 同时关 Wi-Fi + 蓝牙，所以「全部断开」这一项就是同一结果。
+```
+写设置项 → 等 200ms → 读射频实测 → 按实测结果报告成功 / 失败
+```
+
+界面上的 Wi-Fi 开/关显示的是**射频实测值**，不是那个设置标志，
+避免出现「界面写关、实际还连着」的假象。
+
+蓝牙不需要这套：`setsysSetBluetoothEnableFlag`（cmd 89）一写，
+bt sysmodule 立刻执行，实测有效。
+
+**没有做「飞行模式」单独项**：set:sys 里根本没有 AirplaneMode 命令，
+系统的飞行模式就是同时把 NFC / WLAN / BT 三个标志写 0，
+效果等价于本面板的「全部断开」。
 
 ## 界面
 
 ```
 无线开关
-  ├─ Wi-Fi                开 / 关      ← A 键切换
+  ├─ Wi-Fi                开 / 关      ← 射频实测值，A 键切换
   ├─ 蓝牙                 开 / 关      ← A 键切换
   ├─ 全部断开             关 Wi-Fi + 蓝牙
   ├─ 全部开启             开 Wi-Fi + 蓝牙
-  └─ 最近一次操作         成功 / 错误 0x........
+  └─ 最近一次操作         成功 / 失败
 ```
 
-最后一项是排查用的：按下去没反应时，它会显示系统调用的真实返回码，
-把这个码发出来就能判断是权限不足还是服务没起来。
+副标题会显示本次操作的详细信息，失败时带真实返回码，
+比如 `关闭 Wi-Fi：设置项已写，射频未变（需系统权限 0x…）`。
+
+底部提示为中文：`B 返回`、`A 确定`（libtesla 内置副本已改）。
 
 ## 编译
 
@@ -71,9 +86,11 @@ sd:/switch/.overlays/wifi-bt-ovl.ovl
 
 ## 已知风险（如实说明）
 
-1. **未实机验证**。接口名、服务初始化、菜单结构都按 libnx / libtesla 当前源码核对过，
-   能编译通过；但 `setsysSetWirelessLanEnableFlag` 在 applet 环境下的写权限
-   没有在真机上跑过。若一按就显示 `错误 0x...`，先怀疑权限。
+1. **Wi-Fi 可能关不掉**。实机反馈：蓝牙开关有效，Wi-Fi 无效——这符合上面的权限分析：
+   写设置项能成功，但射频层要 `nifm:s` 才动得起来，overlay 没有这个权限。
+   盲区在真机上，代码已按实测值显示状态，按压后的副标题会直接给出结论。
+   若需要「即时断 Wi-Fi」，正确做法是配一个常驻 sysmodule（有系统权限）代为调用 cmd 16，
+   本仓库暂未包含。
 2. **蓝牙开关的副作用**：关掉后已配对的 Pro 手柄会断开，需要重新开启或改有线。
    掌机模式下用 Joy-Con 一般无影响。
 3. **首次使用建议在 emuMMC 里试**，确认行为符合预期再放到 SysMMC。
