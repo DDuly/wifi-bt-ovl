@@ -18,11 +18,12 @@ Wi-Fi 有两层，必须分开看（这也是「蓝牙能关、Wi-Fi 关不掉�
 | 射频 | `nifmSetWirelessCommunicationEnabled`（nifm cmd 16） | 真正即时开/关 Wi-Fi 模块 | **仅 nifm:a / nifm:s** |
 | 实测 | `nifmIsWirelessCommunicationEnabled`（nifm cmd 17） | 读射频真实状态 | nifm:u 可用 |
 
-overlay 跑在游戏进程里，只有 `nifm:u`，所以「写射频」通常会被拒；
-但「读射频」可用，因此面板按这个顺序工作：
+overlay 跑在游戏进程里，名义上只有 `nifm:u`。但以 `NifmServiceType_System`
+申请会话，在 Ultrahand 下实测能拿到可写句柄，所以 1.1.0 起射频是真的切掉了，
+不再是「只写设置项」。工作顺序：
 
 ```
-写设置项 → 等 200ms → 读射频实测 → 按实测结果报告成功 / 失败
+写射频 → 写设置项（让系统 UI 保持一致）→ 等 200ms → 读射频实测 → 按实测结果报告
 ```
 
 界面上的 Wi-Fi 开/关显示的是**射频实测值**，不是那个设置标志，
@@ -47,7 +48,11 @@ bt sysmodule 立刻执行，实测有效。
 ```
 
 副标题会显示本次操作的详细信息，失败时带真实返回码，
-比如 `关闭 Wi-Fi：设置项已写，射频未变（需系统权限 0x…）`。
+比如 `10:58｜关闭 Wi-Fi：射频未变（0x…）`。
+
+「最近一次操作」会写到 `sd:/config/wifi-bt-ovl/last.txt`，重新呼出菜单、
+甚至重启主机后都还在（overlay 每次呼出是新进程，不落盘就会显示 `—`）。
+删除该目录即可清空记录。
 
 底部提示为中文：`B 返回`、`A 确定`（libtesla 内置副本已改）。
 
@@ -86,15 +91,15 @@ sd:/switch/.overlays/wifi-bt-ovl.ovl
 
 ## 已知风险（如实说明）
 
-1. **Wi-Fi 可能关不掉**。实机反馈：蓝牙开关有效，Wi-Fi 无效——这符合上面的权限分析：
-   写设置项能成功，但射频层要 `nifm:s` 才动得起来，overlay 没有这个权限。
-   盲区在真机上，代码已按实测值显示状态，按压后的副标题会直接给出结论。
-   若需要「即时断 Wi-Fi」，正确做法是配一个常驻 sysmodule（有系统权限）代为调用 cmd 16，
-   本仓库暂未包含。
+1. **Wi-Fi 射频能否写，取决于会话权限**。1.1.0 在 Ultrahand 下实测可切，
+   但若换环境后申请不到 `NifmServiceType_System`，会退回「只写设置项」，
+   此时副标题会直接写「射频未变（0x…）」，不会假报成功。
+   真遇到这种情况，正确做法是配一个常驻 sysmodule（有系统权限）代为调用 cmd 16。
 2. **蓝牙开关的副作用**：关掉后已配对的 Pro 手柄会断开，需要重新开启或改有线。
    掌机模式下用 Joy-Con 一般无影响。
 3. **首次使用建议在 emuMMC 里试**，确认行为符合预期再放到 SysMMC。
 
 ## 回退
 
-删掉 `sd:/switch/.overlays/wifi-bt-ovl.ovl` 重启即可。不写配置、不改系统文件。
+删掉 `sd:/switch/.overlays/wifi-bt-ovl.ovl` 重启即可。
+它只写 `sd:/config/wifi-bt-ovl/last.txt` 一个状态文件，不动系统文件。

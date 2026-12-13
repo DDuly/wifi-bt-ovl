@@ -4,16 +4,15 @@
 //
 // ── Wi-Fi 为什么要分两层 ────────────────────────────────────────────────
 // 1) set:sys 的「设置项」：cmd 73/74 = Get/SetWirelessLanEnableFlag。
-//    这是我们能写的层，但它是持久化设置，系统不会立刻去动射频。
+//    这是持久化设置项，写进去系统不一定会立刻去动射频。
 // 2) nifm 的「射频开关」：cmd 16/17 = Set/IsWirelessCommunicationEnabled。
-//    这才是真正即时开关 Wi-Fi 的接口，但 libnx 明确标注：
-//        nifmSetWirelessCommunicationEnabled()  —  Works only if called from nifm:a or nifm:s.
-//    overlay 跑在游戏进程里，只有 nifm:u 权限，所以「写」多半会被拒；
-//    「读」（cmd 17）在 nifm:u 下是允许的 —— 正好用来验证设置项有没有真的生效。
+//    这才是真正即时开关 Wi-Fi 的接口。libnx 标注写操作需要 nifm:a / nifm:s，
+//    但实测在 Ultrahand 下以 NifmServiceType_System 申请能拿到可写会话，
+//    所以本版直接切射频，再用 cmd 17 回读验证，不再是「只写设置项」。
 //
 // 因此本面板的策略是：
-//    写设置项 → 等一下 → 用 nifm 读真实射频状态 → 按实测结果报告成功/失败。
-// 蓝牙不需要这套：set:sys 的 cmd 89 一写，bt sysmodule 立刻执行，实测有效。
+//    写射频 → 写设置项（保持系统 UI 一致） → 等一下 → 回读射频 → 按实测报告。
+// 蓝牙不需要这套：set:sys 的 cmd 89 一写，bt sysmodule 立刻执行。
 //
 // 未做「飞行模式」：set:sys 里并没有 AirplaneMode 命令，系统的飞行模式
 // 就是同时关掉 NFC / WLAN / BT 三个标志位，效果上等价于本面板的「全部断开」。
@@ -22,14 +21,18 @@
 #include <switch.h>
 #include <tesla.hpp>
 
+#include <sys/stat.h>
+
 #include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
 
-// 最近一次操作的结果，直接存成文本，避免被后续的「读取」覆盖
+// 最近一次操作的结果
 Result      g_lastRc   = 0;
-std::string g_opName   = "—";     // 操作名，如「关闭 Wi-Fi」
+std::string g_opName   = "—";     // 操作名，如「关闭 Wi-Fi」；"—" 表示还没有记录
 std::string g_detail   = "";      // 详细诊断，显示在副标题
 bool        g_ok       = false;   // 本次操作是否达到预期
 
@@ -37,6 +40,72 @@ bool        g_ok       = false;   // 本次操作是否达到预期
 bool   g_nifmReady = false;
 Result g_nifmInitRc = 0;
 bool   g_canSetRadio = false;     // 是否具备 nifm:s/a（决定射频能否即时切换）
+
+// time 服务，只用于给「最近一次操作」打时间戳；拿不到就不打
+bool g_timeReady = false;
+
+constexpr int kUtcOffsetHours = 8;   // 北京时间，无夏令时
+
+// ── 跨进程持久化 ──────────────────────────────────────────────────────
+// overlay 每次呼出都是新进程：tesla 的 loop 退出后全局变量全部归零，
+// 「最近一次操作」不落盘的话，重新呼出必然显示 "—"。
+// 存到 sdmc:/config/wifi-bt-ovl/last.txt，三行：操作名 / 是否成功 / 诊断文本。
+constexpr const char* kStateDirUp = "sdmc:/config";
+constexpr const char* kStateDir   = "sdmc:/config/wifi-bt-ovl";
+constexpr const char* kStatePath  = "sdmc:/config/wifi-bt-ovl/last.txt";
+
+bool ensureSdmc() {
+    if (fsdevGetDeviceFileSystem("sdmc") != nullptr) return true;
+    return R_SUCCEEDED(fsdevMountSdmc());
+}
+
+bool readLine(FILE* f, char* buf, size_t cap) {
+    if (!std::fgets(buf, (int)cap, f)) { buf[0] = '\0'; return false; }
+    size_t n = std::strlen(buf);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = '\0';
+    return true;
+}
+
+void loadState() {
+    if (!ensureSdmc()) return;
+    FILE* f = std::fopen(kStatePath, "rb");
+    if (!f) return;
+
+    char op[128] = {0}, okFlag[8] = {0}, det[512] = {0};
+    readLine(f, op, sizeof(op));
+    readLine(f, okFlag, sizeof(okFlag));
+    readLine(f, det, sizeof(det));
+    std::fclose(f);
+
+    if (op[0])     g_opName = op;
+    if (okFlag[0]) g_ok     = (okFlag[0] == '1');
+    if (det[0])    g_detail = det;
+}
+
+void saveState() {
+    if (!ensureSdmc()) return;
+    (void)mkdir(kStateDirUp, 0777);
+    (void)mkdir(kStateDir, 0777);
+
+    FILE* f = std::fopen(kStatePath, "wb");
+    if (!f) return;
+    std::fprintf(f, "%s\n%d\n%s\n", g_opName.c_str(), g_ok ? 1 : 0, g_detail.c_str());
+    std::fclose(f);
+}
+
+// ── 时间戳 ────────────────────────────────────────────────────────────
+std::string withStamp(const std::string& s) {
+    if (!g_timeReady) return s;
+    time_t t = time(nullptr);
+    if (t <= 0) return s;
+
+    struct tm tmv {};
+    if (!gmtime_r(&t, &tmv)) return s;
+
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", (tmv.tm_hour + kUtcOffsetHours) % 24, tmv.tm_min);
+    return std::string(buf) + "｜" + s;
+}
 
 // ── set:sys 设置项 ────────────────────────────────────────────────────
 bool readWlanFlag(bool* out) {
@@ -73,12 +142,13 @@ std::string hexRc(Result rc) {
     return std::string(buf);
 }
 
-// ── 动作 ──────────────────────────────────────────────────────────────
-void actWifi(bool en) {
+// ── 动作（只更新全局状态，不落盘，由调用方统一 saveState） ─────────────
+bool actWifi(bool en) {
     g_opName = en ? "开启 Wi-Fi" : "关闭 Wi-Fi";
 
-    Result rcFlag = setsysSetWirelessLanEnableFlag(en);
+    // 先切射频，再写设置项，让系统设置界面与实况保持一致
     Result rcRf   = writeRadio(en);
+    Result rcFlag = setsysSetWirelessLanEnableFlag(en);
 
     // 射频切换不是瞬时的，留一点时间再回读
     svcSleepThread(200'000'000ULL);
@@ -86,36 +156,47 @@ void actWifi(bool en) {
     bool radio = false;
     bool radioOk = readRadio(&radio);
 
-    if (R_FAILED(rcFlag)) {
-        g_ok = false;
-        g_lastRc = rcFlag;
-        g_detail = g_opName + "：写设置项失败 " + hexRc(rcFlag);
-        return;
-    }
-
     if (radioOk && radio == en) {
         g_ok = true;
         g_lastRc = 0;
-        g_detail = g_opName + "：成功（射频已同步）";
-    } else if (radioOk) {
-        // 设置项写了，但射频没跟着变 —— 典型就是缺 nifm:s 权限
-        g_ok = false;
-        g_lastRc = R_FAILED(rcRf) ? rcRf : MAKERESULT(Module_Libnx, LibnxError_BadInput);
-        g_detail = g_opName + "：设置项已写，射频未变（需系统权限 " + hexRc(g_lastRc) + "）";
-    } else {
-        g_ok = false;
-        g_lastRc = R_FAILED(rcRf) ? rcRf : MAKERESULT(Module_Libnx, LibnxError_BadInput);
-        g_detail = g_opName + "：设置项已写，射频读不到 " + hexRc(g_lastRc);
+        g_detail = withStamp(g_opName + "：成功（射频已同步）");
+        return true;
     }
+
+    g_ok = false;
+    g_lastRc = R_FAILED(rcRf) ? rcRf : (R_FAILED(rcFlag) ? rcFlag
+                               : MAKERESULT(Module_Libnx, LibnxError_BadInput));
+
+    if (radioOk) {
+        // 射频读得到但没跟着变 —— 会走到这里说明 nifm 写被拒
+        g_detail = withStamp(g_opName + "：射频未变（" + hexRc(g_lastRc) + "）");
+    } else if (R_FAILED(rcFlag)) {
+        g_detail = withStamp(g_opName + "：写设置项失败 " + hexRc(rcFlag));
+    } else {
+        g_detail = withStamp(g_opName + "：射频读不到 " + hexRc(g_lastRc));
+    }
+    return false;
 }
 
-void actBt(bool en) {
+bool actBt(bool en) {
     g_opName = en ? "开启蓝牙" : "关闭蓝牙";
     Result rc = setsysSetBluetoothEnableFlag(en);
     g_ok = R_SUCCEEDED(rc);
     g_lastRc = rc;
-    g_detail = g_ok ? (g_opName + "：成功")
-                    : (g_opName + "：失败 " + hexRc(rc));
+    g_detail = withStamp(g_ok ? (g_opName + "：成功")
+                              : (g_opName + "：失败 " + hexRc(rc)));
+    return g_ok;
+}
+
+void actAll(bool en) {
+    bool wifiOk = actWifi(en);
+    bool btOk   = actBt(en);
+
+    g_opName = en ? "全部开启" : "全部断开";
+    g_ok     = wifiOk && btOk;
+    g_detail = withStamp(std::string(en ? "全部开启：" : "全部断开：") +
+                         "Wi-Fi " + (wifiOk ? "成功" : "失败") +
+                         "，蓝牙 " + (btOk ? "成功" : "失败"));
 }
 
 } // namespace
@@ -137,6 +218,7 @@ public:
                 // 以射频实测为准；读不到就退回设置项
                 bool on = readRadio(&cur) ? cur : (readWlanFlag(&cur) ? cur : true);
                 actWifi(!on);
+                saveState();
                 tsl::changeTo<GuiWireless>();
                 return true;
             }
@@ -150,6 +232,7 @@ public:
                 bool cur = false;
                 readBtFlag(&cur);
                 actBt(!cur);
+                saveState();
                 tsl::changeTo<GuiWireless>();
                 return true;
             }
@@ -162,9 +245,8 @@ public:
         auto* allOff = new tsl::elm::ListItem("全部断开", "关 Wi-Fi + 蓝牙");
         allOff->setClickListener([](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
-                actWifi(false);
-                actBt(false);
-                g_detail = "已断开：Wi-Fi 与蓝牙";
+                actAll(false);
+                saveState();
                 tsl::changeTo<GuiWireless>();
                 return true;
             }
@@ -175,9 +257,8 @@ public:
         auto* allOn = new tsl::elm::ListItem("全部开启", "开 Wi-Fi + 蓝牙");
         allOn->setClickListener([](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
-                actWifi(true);
-                actBt(true);
-                g_detail = "已开启：Wi-Fi 与蓝牙";
+                actAll(true);
+                saveState();
                 tsl::changeTo<GuiWireless>();
                 return true;
             }
@@ -247,9 +328,16 @@ public:
             g_canSetRadio = false;
             g_nifmReady = R_SUCCEEDED(rcUser);
         }
+
+        // 时间戳不是必需品，拿不到就让 detail 保持原样
+        g_timeReady = R_SUCCEEDED(timeInitialize());
+
+        // 把上一次会话的「最近一次操作」读回来
+        loadState();
     }
 
     virtual void exitServices() override {
+        if (g_timeReady) timeExit();
         if (g_nifmReady) nifmExit();
         setsysExit();
     }
