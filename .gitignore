@@ -4,3 +4,7 @@ build/
 *.ovl
 *.map
 libs/libtesla/
+
+# 由 CI 回提交的成品，需要纳入版本管理
+!dist/
+!dist/wifi-bt-ovl.ovl

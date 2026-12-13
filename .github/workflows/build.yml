@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,14 +34,32 @@ jobs:
         run: |
           ls -l *.ovl *.elf 2>/dev/null || echo "没有 .ovl 产出"
           if [ -f wifi-bt-ovl.ovl ]; then
-            file wifi-bt-ovl.ovl | head -2
             du -h wifi-bt-ovl.ovl
+            # NRO 头魔数检查：前 4 字节应为 "NRO0"
+            head -c 4 wifi-bt-ovl.ovl | od -c | head -1
           fi
 
-      - name: 上传产物
+      - name: 上传产物（Actions Artifacts）
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: wifi-bt-ovl
           path: wifi-bt-ovl.ovl
           if-no-files-found: error
+
+      # GitHub 的 Artifact 下载需要登录，本机若打不开网页就拿不到。
+      # 这里把成品回提交到 dist/，任何能 git clone/pull 的人都能直接取二进制。
+      - name: 回提交成品到 dist/
+        if: success()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          mkdir -p dist
+          cp wifi-bt-ovl.ovl dist/wifi-bt-ovl.ovl
+          git add -f dist/wifi-bt-ovl.ovl
+          if git diff --cached --quiet; then
+            echo "成品无变化，跳过提交"
+          else
+            git commit -m "chore(build): 更新 dist/wifi-bt-ovl.ovl [skip ci]"
+            git push
+          fi
