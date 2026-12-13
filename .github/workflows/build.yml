@@ -66,4 +66,10 @@ jobs:
           fi
           git commit -m "chore(build): 更新 dist/wifi-bt-ovl.ovl [skip ci]"
           # checkout 取出的是游离 HEAD，必须显式指定目标引用
-          git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/${GITHUB_REF_NAME}
+          URL="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if ! OUT=$(git push "$URL" HEAD:refs/heads/main 2>&1); then
+            # 日志在容器里看不到，用 annotation 把原因暴露到 check-runs API
+            echo "::error title=PUSH_FAILED::$(echo "$OUT" | tr '\n' '|' | cut -c1-800)"
+            exit 1
+          fi
+          echo "$OUT"
