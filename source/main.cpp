@@ -201,6 +201,11 @@ void actAll(bool en) {
 
 } // namespace
 
+// 注意：这里不能用 tsl::changeTo<GuiWireless>() 来刷新界面。
+// tesla 的 changeTo 是「压栈」不是「替换」：每次 A 键都 push 一个新 Gui，
+// 按 B 走 goBack() 只是 pop 回上一层的旧 Gui —— 而旧 Gui 的 m_value 还是
+// 操作前的文字，于是 B 一返回就出现「显示开/关翻回旧值、实际开关没动」。
+// 正确做法是在同一个 Gui 内调 refresh() 原地更新各 ListItem 的 value。
 class GuiWireless : public tsl::Gui {
 public:
     GuiWireless() = default;
@@ -212,14 +217,14 @@ public:
         list->addItem(new tsl::elm::CategoryHeader("独立开关"));
 
         m_wifi = new tsl::elm::ListItem("Wi-Fi", "—");
-        m_wifi->setClickListener([](u64 keys) -> bool {
+        m_wifi->setClickListener([this](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
                 bool cur = false;
                 // 以射频实测为准；读不到就退回设置项
                 bool on = readRadio(&cur) ? cur : (readWlanFlag(&cur) ? cur : true);
                 actWifi(!on);
                 saveState();
-                tsl::changeTo<GuiWireless>();
+                refresh();          // 原地刷新，不要 changeTo —— 见类顶部注释
                 return true;
             }
             return false;
@@ -227,13 +232,13 @@ public:
         list->addItem(m_wifi);
 
         m_bt = new tsl::elm::ListItem("蓝牙", "—");
-        m_bt->setClickListener([](u64 keys) -> bool {
+        m_bt->setClickListener([this](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
                 bool cur = false;
                 readBtFlag(&cur);
                 actBt(!cur);
                 saveState();
-                tsl::changeTo<GuiWireless>();
+                refresh();
                 return true;
             }
             return false;
@@ -243,11 +248,11 @@ public:
         list->addItem(new tsl::elm::CategoryHeader("一键操作"));
 
         auto* allOff = new tsl::elm::ListItem("全部断开", "关 Wi-Fi + 蓝牙");
-        allOff->setClickListener([](u64 keys) -> bool {
+        allOff->setClickListener([this](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
                 actAll(false);
                 saveState();
-                tsl::changeTo<GuiWireless>();
+                refresh();
                 return true;
             }
             return false;
@@ -255,11 +260,11 @@ public:
         list->addItem(allOff);
 
         auto* allOn = new tsl::elm::ListItem("全部开启", "开 Wi-Fi + 蓝牙");
-        allOn->setClickListener([](u64 keys) -> bool {
+        allOn->setClickListener([this](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
                 actAll(true);
                 saveState();
-                tsl::changeTo<GuiWireless>();
+                refresh();
                 return true;
             }
             return false;
@@ -269,9 +274,9 @@ public:
         list->addItem(new tsl::elm::CategoryHeader("状态"));
 
         m_status = new tsl::elm::ListItem("最近一次操作", "—");
-        m_status->setClickListener([](u64 keys) -> bool {
+        m_status->setClickListener([this](u64 keys) -> bool {
             if (keys & HidNpadButton_A) {
-                tsl::changeTo<GuiWireless>();
+                refresh();
                 return true;
             }
             return false;
